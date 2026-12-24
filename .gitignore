@@ -1,0 +1,22 @@
+# secrets
+.env
+
+# local only
+*.docx
+docs/*.pdf
+docs/architecture.html
+*.local.md
+
+# generated
+data/
+results/
+models/
+outputs/
+*.gguf
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# keep the committed CI eval set
+!eval/

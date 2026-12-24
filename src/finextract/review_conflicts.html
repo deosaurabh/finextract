@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gold conflicts</title>
+<style>
+  :root { --ink:#1e2a38; --muted:#5d6f82; --line:#d5dde6; --bg:#f4f6f9; --card:#fff; --accent:#1d5fa8; --ok:#1b7a47; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.45 "Segoe UI",system-ui,sans-serif; color:var(--ink); background:var(--bg); }
+  header { position:sticky; top:0; z-index:1; background:var(--card); border-bottom:1px solid var(--line); }
+  .bar { max-width:900px; margin:auto; padding:12px 20px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  h1 { font-size:17px; margin:0; }
+  #counts { color:var(--muted); font-size:14px; flex:1; }
+  main { max-width:900px; margin:auto; padding:20px 20px 60px; }
+  button, input, select { font:inherit; color:inherit; border:1px solid var(--line); background:#fff; border-radius:6px; padding:8px 14px; }
+  button { cursor:pointer; } button:hover:not(:disabled) { border-color:var(--accent); }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  button:disabled { opacity:.45; cursor:default; }
+  .primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:18px 20px; margin-bottom:14px; scroll-margin-top:80px; }
+  .num { color:var(--muted); font-size:14px; } .num b { color:var(--ok); }
+  .headline { font-size:18px; margin:2px 0 6px; overflow-wrap:anywhere; }
+  .conflict { border-top:1px solid var(--line); padding-top:12px; margin-top:12px; }
+  .why { color:var(--muted); font-size:15px; margin:2px 0 10px; }
+  .opts { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .opts button { text-align:left; overflow-wrap:anywhere; }
+  .opts small { display:block; color:var(--muted); }
+  .opts button[aria-pressed=true] { background:#e6f4ec; border-color:var(--ok); }
+  .opts button[aria-pressed=true] small { color:var(--ok); }
+  .else { display:flex; gap:8px; align-items:center; margin-top:10px; font-size:15px; color:var(--muted); flex-wrap:wrap; }
+  .else input, .else select { padding:5px 8px; } .else button { padding:5px 12px; }
+  .else.on { color:var(--ok); }
+  #msg { max-width:900px; margin:auto; padding:0 20px; } #msg:not(:empty) { padding-bottom:12px; }
+  #msg.bad { color:#b42318; } #msg.good { color:var(--ok); font-weight:600; }
+  @media (max-width:600px) { .opts { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar"><h1>Conflicts with our rules</h1><span id="counts"></span><button id="next">Next undecided</button><button id="submit" class="primary">Submit</button></div>
+  <div id="msg" role="status"></div>
+</header>
+<main id="main"></main>
+<script>
+const NAMES = { company: "Company", ticker: "Ticker", event_type: "Event type", direction: "Direction", amount: "Amount" };
+const $ = (id) => document.getElementById(id);
+const pretty = (v) => (v === null ? "none" : String(v).replaceAll("_", " "));
+let S;
+function el(tag, props = {}, ...kids) { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; }
+function say(text, cls = "") { $("msg").className = cls; $("msg").textContent = text; }
+async function post(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+  return j;
+}
+const fail = (e) => say(e instanceof TypeError ? "Not saved: the review server is not running. Start it again in your terminal." : "Not saved: " + e.message, "bad");
+async function decide(c, value) {
+  try { Object.assign(c, await post("/api/decide", { id: c.id, field: c.field, value })); say(""); draw(c.id); } catch (e) { fail(e); }
+}
+function choice(c, label, value) {
+  const b = el("button", { onclick: () => decide(c, value) }, el("small", { textContent: label }), pretty(value));
+  b.setAttribute("aria-pressed", c.decided && c.value === value);
+  return b;
+}
+function conflict(c) {
+  const enums = c.field === "event_type" ? S.event_types : c.field === "direction" ? S.directions : null;
+  const own = c.decided && c.value !== c.mine && c.value !== c.rule;
+  const input = enums
+    ? el("select", {}, el("option", { value: "", textContent: "choose" }), ...enums.filter((v) => v !== c.mine && v !== c.rule).map((v) => el("option", { value: v, textContent: pretty(v) })))
+    : el("input", { placeholder: "empty means none" });
+  input.setAttribute("aria-label", "Something else for " + NAMES[c.field]);
+  if (own) input.value = c.value ?? "";
+  const row = el("div", { className: "else" + (own ? " on" : "") }, own ? "Your own answer:" : "Something else:", input);
+  if (enums) input.onchange = () => input.value && decide(c, input.value);
+  else row.append(el("button", { textContent: "Use this", onclick: () => decide(c, input.value.trim() || null) }));
+  return el("div", { className: "conflict" },
+    el("strong", { textContent: NAMES[c.field] }), el("div", { className: "why", textContent: c.why }),
+    el("div", { className: "opts" }, choice(c, "Keep my answer", c.mine), choice(c, "Use the rule", c.rule)), row);
+}
+function card(id) {
+  const cs = S.conflicts.filter((c) => c.id === id), done = cs.every((c) => c.decided);
+  return el("section", { className: "card", id },
+    el("div", { className: "num" }, `Headline ${cs[0].n}`, done ? el("b", { textContent: "  Decided" }) : ""),
+    el("div", { className: "headline", textContent: S.rows.find((r) => r.id === id).text }), ...cs.map(conflict));
+}
+function counts() {
+  const left = S.conflicts.filter((c) => !c.decided).length;
+  $("counts").textContent = `${S.conflicts.length - left} of ${S.conflicts.length} decided`;
+  $("next").disabled = !left;
+  $("submit").disabled = left > 0;
+}
+function draw(id) { $(id).replaceWith(card(id)); counts(); }
+$("next").onclick = () => $(S.conflicts.find((c) => !c.decided).id).scrollIntoView({ behavior: "smooth" });
+$("submit").onclick = async () => {
+  try {
+    const r = await post("/api/submit", {}), n = r.gold;
+    say(`Submitted: ${n} gold rows saved. You changed ${r.edited} of ${n} teacher drafts (${Math.round((100 * r.edited) / n)}%). You can close this page.`, "good");
+  } catch (e) { fail(e); }
+};
+fetch("/api/state").then((r) => r.json()).then((s) => {
+  S = s;
+  $("main").replaceChildren(...new Set(S.conflicts.map((c) => c.id)).values().map(card));
+  counts();
+});
+</script>
+</body>
+</html>

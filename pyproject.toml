@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "finextract"
+version = "0.1.0"
+description = "Fine-tune, serve, evaluate and cost a small open-weight model for financial news extraction - on free compute."
+requires-python = ">=3.10"
+dependencies = [
+  "openai>=1.40",
+  "pydantic>=2.6",
+  "pyyaml>=6",
+  "python-dotenv>=1.0",
+  "huggingface_hub>=0.24",
+]
+
+[project.optional-dependencies]
+data = ["datasets>=2.20"]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+finextract = ["*.html"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

@@ -1,0 +1,60 @@
+# FinExtract configuration. Every value marked VERIFY changes over time - check before you quote it.
+
+data:
+  hf_dataset: zeroshot/twitter-financial-news-topic   # public financial news headlines
+  text_column: text
+  split: train
+  min_chars: 30
+  max_chars: 400
+  n_pool: 1000        # texts sent to the teacher (free tiers have daily token caps; labelling resumes)
+  n_gold: 150         # held-out, human-reviewed test set
+  n_ci: 40            # subset of gold committed to the repo for the CI gate
+  val_frac: 0.1
+  seed: 42
+  out_dir: data
+
+# Every provider speaks the OpenAI chat-completions protocol, so one client covers all of them.
+providers:
+  groq:
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: openai/gpt-oss-120b          # VERIFY at console.groq.com/docs/models (open-weight, Apache-2.0)
+    params: {reasoning_effort: low}
+    max_tokens: 1024                    # reasoning tokens count against max_tokens
+    min_interval_s: 2.2                 # ~27 requests/min, under the free-tier RPM
+  gemini:
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    api_key_env: GEMINI_API_KEY
+    model: gemini-3.5-flash-lite        # replaces gemini-2.5-flash, closed to new users (checked 2026-12-24)
+    max_tokens: 1024
+    min_interval_s: 4.5
+  openrouter:
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+    model: meta-llama/llama-3.3-70b-instruct:free   # VERIFY; ":free" models are capped per day
+    min_interval_s: 3.5
+  local:                                 # vLLM on Kaggle, or llama.cpp server on laptop / CI
+    base_url: http://localhost:8000/v1
+    api_key_env: LOCAL_API_KEY           # unset is fine
+    model: finextract
+    timeout_s: 120
+
+teacher: groq      # drafts training labels; must be an open-weight model whose terms allow training on outputs
+baseline: groq     # the hosted model the tuned model has to beat
+judge: gemini      # only settles string-equivalence disputes; never produces training data
+
+train:             # mirrored in kaggle/01_finetune_qlora.py
+  base_model: unsloth/Qwen2.5-1.5B-Instruct
+  max_seq_length: 1024
+  lora_r: 16
+  lora_alpha: 16
+  epochs: 2
+  lr: 2.0e-4
+
+serving:
+  gpu_hourly_usd: 0.35   # VERIFY: on-demand list price of one T4 at your cloud of choice (you pay $0 on Kaggle)
+  slo_p95_ms: 1500
+
+api_pricing:             # VERIFY: USD per 1M tokens for the baseline model, from the provider's pricing page
+  input_per_m: 0.15
+  output_per_m: 0.60

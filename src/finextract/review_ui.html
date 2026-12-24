@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gold review</title>
+<style>
+  :root { --ink:#1e2a38; --muted:#5d6f82; --line:#d5dde6; --bg:#f4f6f9; --card:#fff; --accent:#1d5fa8; --edit:#b45309; --editbg:#fff4e2; --ok:#1b7a47; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.45 "Segoe UI",system-ui,sans-serif; color:var(--ink); background:var(--bg); }
+  header { position:sticky; top:0; z-index:1; background:var(--card); border-bottom:1px solid var(--line); }
+  .bar { max-width:940px; margin:auto; padding:12px 20px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  .bar h1 { font-size:17px; margin:0; }
+  .bar .counts { color:var(--muted); font-size:14px; flex:1; }
+  .track { height:4px; background:var(--line); } .track div { height:100%; width:0; background:var(--ok); }
+  main { max-width:940px; margin:auto; padding:24px 20px 60px; }
+  button { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:6px; padding:8px 14px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  button:disabled { opacity:.45; cursor:default; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:24px; }
+  .pos { color:var(--muted); font-size:14px; }
+  .headline { font-size:22px; line-height:1.4; margin:6px 0 20px; overflow-wrap:anywhere; }
+  .field { padding:14px 0; border-top:1px solid var(--line); display:grid; grid-template-columns:130px 1fr; gap:4px 16px; align-items:start; }
+  .field .name { font-weight:600; padding-top:7px; }
+  .field.changed .name { color:var(--edit); }
+  .was { grid-column:2; font-size:14px; color:var(--edit); }
+  .hint { grid-column:2; font-size:14px; color:var(--muted); }
+  .opts { display:flex; flex-wrap:wrap; gap:8px; }
+  .opts button { padding:6px 12px; }
+  .opts button[aria-pressed=true] { background:#e4eef9; border-color:var(--accent); color:#134a86; font-weight:600; }
+  .changed .opts button[aria-pressed=true] { background:var(--editbg); border-color:var(--edit); color:#8a3f05; }
+  input { font:inherit; color:inherit; width:100%; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  .changed input { border-color:var(--edit); background:var(--editbg); }
+  .actions { display:flex; gap:10px; margin-top:20px; flex-wrap:wrap; }
+  .actions .gap { flex:1; }
+  .tabs { display:flex; gap:8px; margin:16px 0; flex-wrap:wrap; }
+  .tabs button[aria-pressed=true] { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .item { display:block; width:100%; text-align:left; background:var(--card); border-radius:0; border:0; border-bottom:1px solid var(--line); padding:12px 16px; }
+  .item:hover { background:#f0f5fb; }
+  .item .meta { font-size:14px; color:var(--muted); overflow-wrap:anywhere; }
+  .item .diff { color:var(--edit); }
+  .list { border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--card); }
+  .empty { padding:20px; color:var(--muted); }
+  .msg { margin-top:14px; min-height:1.4em; } .msg.bad { color:#b42318; } .msg.good { color:var(--ok); font-weight:600; }
+  h2 { margin:0 0 4px; font-size:20px; }
+  @media (max-width:600px) { .field { grid-template-columns:1fr; } .was,.hint { grid-column:1; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar"><h1>Gold review</h1><span class="counts" id="counts"></span><button id="toggle"></button></div>
+  <div class="track"><div id="fill"></div></div>
+</header>
+<main id="main"></main>
+<script>
+const FIELDS = ["company", "ticker", "event_type", "direction", "amount"];
+const NAMES = { company: "Company", ticker: "Ticker", event_type: "Event type", direction: "Direction", amount: "Amount" };
+const HINT = {
+  company: "Main company the text is about", ticker: "Only if the text states it",
+  direction: "Likely effect for the company's investors, or for the market if it is macro news",
+  amount: "The most important amount or percentage, exactly as written",
+};
+const GUIDE = {
+  earnings: "reported results", guidance: "company outlook", analyst_rating: "upgrades, downgrades, price targets",
+  mna: "mergers, acquisitions, stakes, spin-offs", dividend_buyback: "dividends and share repurchases",
+  management_change: "executives and board", legal_regulatory: "lawsuits, probes, fines, approvals",
+  macro: "rates, inflation, economy, central banks", product: "launches, contracts, partnerships",
+  market_move: "price moves with no other stated cause", other: "anything else",
+};
+let S, at = 0, cur, view = "row", filter = "all", busy = false;
+const $ = (id) => document.getElementById(id);
+const pretty = (v) => (v === null ? "none" : String(v).replaceAll("_", " "));
+
+function el(tag, props = {}, ...kids) {
+  const n = Object.assign(document.createElement(tag), props);
+  n.append(...kids.filter((k) => k !== null));
+  return n;
+}
+const press = (b, on) => (b.setAttribute("aria-pressed", on), b);
+const changes = (row, label) => FIELDS.filter((f) => row.label[f] !== label[f]);
+function kind(row) {
+  const p = S.progress[row.id];
+  if (!p) return "todo";
+  if (p.status === "skipped") return "skipped";
+  return changes(row, p.label).length ? "edited" : "unchanged";
+}
+const count = (k) => S.rows.filter((r) => kind(r) === k).length;
+
+async function post(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+  return j;
+}
+function header() {
+  const done = S.rows.length - count("todo");
+  $("counts").textContent = `${done} of ${S.rows.length} reviewed, ${count("edited")} edited, ${count("skipped")} skipped`;
+  $("fill").style.width = (100 * done) / S.rows.length + "%";
+  $("toggle").textContent = view === "row" ? "Review all and submit" : "Back to headlines";
+}
+function go(i) {
+  at = Math.max(0, Math.min(i, S.rows.length - 1));
+  const row = S.rows[at], p = S.progress[row.id];
+  cur = { ...(p && p.label ? p.label : row.label) };
+  view = "row";
+  render();
+  scrollTo(0, 0);
+}
+const problem = (e) => {
+  const m = $("msg");
+  m.className = "msg bad";
+  m.textContent = e instanceof TypeError ? "Not saved: the review server is not running. Start it again in your terminal." : "Not saved: " + e.message;
+};
+async function decide(status) {
+  if (busy) return;
+  busy = true;
+  const row = S.rows[at];
+  try {
+    S.progress[row.id] = await post("/api/save", { id: row.id, status, label: status === "done" ? cur : null });
+    const order = [...S.rows.keys()].map((k) => (at + 1 + k) % S.rows.length);
+    const next = order.find((k) => kind(S.rows[k]) === "todo");
+    if (next === undefined) { view = "summary"; filter = "all"; render(); scrollTo(0, 0); } else go(next);
+  } catch (e) { problem(e); } finally { busy = false; }
+}
+
+function fieldRow(row, f) {
+  const changed = row.label[f] !== cur[f];
+  const enums = f === "event_type" ? S.event_types : f === "direction" ? S.directions : null;
+  const box = el("div", { className: "field" + (changed ? " changed" : "") });
+  const was = el("div", { className: "was", hidden: !changed, textContent: "Draft said: " + pretty(row.label[f]) });
+  let control;
+  if (enums) {
+    control = el("div", { className: "opts" }, ...enums.map((v) =>
+      press(el("button", { type: "button", textContent: pretty(v), title: GUIDE[v] || "", onclick: () => { cur[f] = v; render(f, v); } }), cur[f] === v)));
+  } else {
+    control = el("input", { id: f, value: cur[f] ?? "", placeholder: "none", autocomplete: "off" });
+    control.setAttribute("aria-label", NAMES[f]);
+    control.oninput = () => {
+      let v = control.value.trim();
+      if (f === "ticker") v = v.replace(/^\$+/, "").toUpperCase();
+      cur[f] = v || null;
+      const c = row.label[f] !== cur[f];
+      box.classList.toggle("changed", c);
+      was.hidden = !c;
+      buttons(row);
+    };
+  }
+  const hint = f === "event_type" ? `${pretty(cur[f])}: ${GUIDE[cur[f]]}` : HINT[f];
+  box.append(el("div", { className: "name", textContent: NAMES[f] }), control, el("div", { className: "hint", textContent: hint }), was);
+  return box;
+}
+function buttons(row) {
+  const n = changes(row, cur).length;
+  $("ok").textContent = n ? "Save edit and next" : "Correct, next";
+  $("reset").disabled = !n;
+}
+function renderRow() {
+  const row = S.rows[at], state = { todo: "not reviewed yet", edited: "edited", unchanged: "accepted unchanged", skipped: "skipped" }[kind(row)];
+  $("main").replaceChildren(
+    el("div", { className: "card" },
+      el("div", { className: "pos", textContent: `Headline ${at + 1} of ${S.rows.length}, ${state}` }),
+      el("div", { className: "headline", textContent: row.text }),
+      ...FIELDS.map((f) => fieldRow(row, f)),
+      el("div", { className: "actions" },
+        el("button", { textContent: "Previous", disabled: at === 0, onclick: () => go(at - 1) }),
+        el("button", { textContent: "Skip headline", title: "Leave junk out of the test set", onclick: () => decide("skipped") }),
+        el("button", { id: "reset", textContent: "Undo my changes", onclick: () => { cur = { ...row.label }; render(); } }),
+        el("span", { className: "gap" }),
+        el("button", { id: "ok", className: "primary", onclick: () => decide("done") })),
+      el("div", { id: "msg", className: "msg" })));
+  buttons(row);
+}
+function renderSummary() {
+  const n = S.rows.length, todo = count("todo"), edited = count("edited"), kept = edited + count("unchanged");
+  const per = FIELDS.map((f) => [f, S.rows.filter((r) => kind(r) === "edited" && r.label[f] !== S.progress[r.id].label[f]).length]).filter((x) => x[1]);
+  const tabs = [["all", "All", n], ["edited", "Edited", edited], ["unchanged", "Not edited", count("unchanged")], ["skipped", "Skipped", count("skipped")], ["todo", "Not reviewed", todo]];
+  const shown = S.rows.map((r, i) => [r, i]).filter(([r]) => filter === "all" || kind(r) === filter);
+  const list = el("div", { className: "list" }, ...shown.map(([r, i]) => {
+    const p = S.progress[r.id], k = kind(r), label = p && p.label ? p.label : r.label;
+    const detail = k === "edited"
+      ? el("div", { className: "meta diff", textContent: changes(r, label).map((f) => `${NAMES[f]}: ${pretty(r.label[f])} → ${pretty(label[f])}`).join("; ") })
+      : el("div", { className: "meta", textContent: k === "skipped" ? "Skipped" : k === "todo" ? "Not reviewed" : FIELDS.map((f) => pretty(label[f])).join(" | ") });
+    return el("button", { className: "item", onclick: () => go(i) }, el("div", { textContent: `${i + 1}. ${r.text}` }), detail);
+  }));
+  if (!shown.length) list.append(el("div", { className: "empty", textContent: "Nothing here." }));
+  $("main").replaceChildren(
+    el("h2", { textContent: "Check your work, then submit" }),
+    el("div", { className: "pos", textContent: kept ? `You changed ${edited} of ${kept} drafts (${Math.round((100 * edited) / kept)}%).` + (per.length ? " By field: " + per.map(([f, c]) => `${NAMES[f].toLowerCase()} ${c}`).join(", ") + "." : "") : "Nothing reviewed yet." }),
+    el("div", { className: "actions" },
+      el("button", { id: "submit", className: "primary", disabled: todo > 0, textContent: S.submitted ? "Submit again" : "Submit", onclick: submit }),
+      el("span", { className: "pos", style: "align-self:center", textContent: todo ? `${todo} left to review before you can submit.` : "Click any headline to change it first." })),
+    el("div", { id: "msg", className: "msg" }),
+    el("div", { className: "tabs" }, ...tabs.map(([k, t, c]) => press(el("button", { textContent: `${t} (${c})`, onclick: () => { filter = k; render(); } }), filter === k))),
+    list);
+}
+async function submit() {
+  $("submit").disabled = true;
+  try {
+    const r = await post("/api/submit", {});
+    S.submitted = true;
+    render();
+    $("msg").className = "msg good";
+    $("msg").textContent = `Submitted: ${r.gold} gold rows saved (${r.edited} edited, ${r.skipped} skipped). The CI set was created too. You can close this page.`;
+  } catch (e) { problem(e); $("submit").disabled = false; }
+}
+function render(focusField, focusValue) {
+  view === "row" ? renderRow() : renderSummary();
+  header();
+  if (focusField) [...document.querySelectorAll(".opts button")].find((b) => b.textContent === pretty(focusValue))?.focus();
+}
+$("toggle").onclick = () => { if (view === "row") { view = "summary"; render(); scrollTo(0, 0); } else go(at); };
+
+fetch("/api/state").then((r) => r.json()).then((s) => {
+  S = s;
+  const first = S.rows.findIndex((r) => kind(r) === "todo");
+  if (first < 0) { view = "summary"; cur = {}; render(); } else go(first);
+});
+</script>
+</body>
+</html>

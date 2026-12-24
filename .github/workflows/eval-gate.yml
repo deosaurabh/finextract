@@ -1,0 +1,90 @@
+# Unit tests on every change, then an eval regression gate: serve the tuned GGUF model on a free CPU
+# runner with llama.cpp and block the merge if quality drops below eval/thresholds.yaml.
+name: eval-gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      gguf_repo:
+        description: "HF repo holding the candidate GGUF (overrides the GGUF_REPO variable)"
+        required: false
+      gguf_file:
+        description: "GGUF file name in that repo (overrides GGUF_FILE)"
+        required: false
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+
+  check-ready:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    env:
+      GGUF_REPO: ${{ inputs.gguf_repo || vars.GGUF_REPO }}
+      GGUF_FILE: ${{ inputs.gguf_file || vars.GGUF_FILE }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: |
+          if [ -n "$GGUF_REPO" ] && [ -n "$GGUF_FILE" ] && [ -s eval/ci_set.jsonl ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Eval gate skipped: commit eval/ci_set.jsonl and set the GGUF_REPO and GGUF_FILE repository variables."
+          fi
+
+  eval-gate:
+    needs: [unit-tests, check-ready]
+    if: needs.check-ready.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GGUF_REPO: ${{ inputs.gguf_repo || vars.GGUF_REPO }}
+      GGUF_FILE: ${{ inputs.gguf_file || vars.GGUF_FILE }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install
+        run: |
+          pip install -e .
+          pip install "llama-cpp-python[server]" --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+      - uses: actions/cache@v4
+        with:
+          path: models
+          key: gguf-${{ env.GGUF_REPO }}-${{ env.GGUF_FILE }}
+      - name: Download model
+        run: |
+          python -c "import os; from huggingface_hub import hf_hub_download; hf_hub_download(os.environ['GGUF_REPO'], os.environ['GGUF_FILE'], local_dir='models', token=os.environ.get('HF_TOKEN') or None)"
+      - name: Start llama.cpp server (OpenAI-compatible)
+        run: |
+          nohup python -m llama_cpp.server --model "models/$GGUF_FILE" --model_alias finextract \
+            --n_ctx 2048 --host 127.0.0.1 --port 8000 > server.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8000/v1/models > /dev/null && break; sleep 2; done
+          curl -sf http://127.0.0.1:8000/v1/models > /dev/null || { cat server.log; exit 1; }
+      - name: Run eval on the CI set
+        run: python -m finextract.run_eval --provider local --data eval/ci_set.jsonl --out results/ci.preds.jsonl --concurrency 1
+      - name: Gate
+        run: python -m finextract.gate --metrics results/ci.metrics.json --thresholds eval/thresholds.yaml
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: |
+            results/
+            server.log

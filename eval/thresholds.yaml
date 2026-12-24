@@ -1,0 +1,9 @@
+# CI regression gate on eval/ci_set.jsonl (40 human-reviewed examples, run on CPU with the GGUF model).
+# Set each floor from your first good run minus a tolerance. With n=40 one example moves exact match by 2.5
+# points, so keep the tolerance wider than that or the gate will flap.
+min:
+  schema_valid_rate: 0.95
+  micro_f1: 0.75
+  field_f1.event_type: 0.65
+  field_f1.direction: 0.70
+max: {}
