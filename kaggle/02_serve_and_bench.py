@@ -33,7 +33,18 @@ from kaggle_secrets import UserSecretsClient
 os.environ["HF_TOKEN"] = UserSecretsClient().get_secret("HF_TOKEN")
 
 # %%
-!pip -q install vllm bitsandbytes
+# vLLM releases after 0.32.0 are built for CUDA 13, which needs NVIDIA driver 580 or newer. Check before installing.
+import subprocess
+driver = subprocess.check_output(
+    ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], text=True
+).split()[0]
+print("NVIDIA driver:", driver)
+if int(driver.split(".")[0]) < 580:
+    raise RuntimeError(f"Driver {driver} is older than 580: the newest vLLM may not start. Pick a CUDA 12.9 build of vLLM 0.32.0 or older.")
+
+# 4-bit bitsandbytes support now lives in a separate vLLM plugin (it installs bitsandbytes too).
+!pip -q install vllm vllm-bnb-plugin
+!pip list 2>/dev/null | grep -i -E "^(vllm|torch|bitsandbytes)"
 !git clone -q {REPO_URL} repo
 !pip -q install -e repo
 
