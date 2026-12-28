@@ -59,11 +59,15 @@ If you edit the notebook sources in `kaggle/*.py`, regenerate the notebooks with
 
 | run | schema valid | micro F1 | exact match | p95 ms (c=1) | req/s at SLO | $ per 1k at 300k/month |
 |---|---|---|---|---|---|---|
-| hosted baseline | | | | | n/a | |
-| base 1.5B fp16 | | | | | | |
-| tuned fp16 | | | | | | |
-| tuned 4-bit (bnb) | | | | | | |
+| hosted baseline (Gemini 3.5 Flash-Lite) | 100.0% | 0.851 | 59.3% | 4405 | n/a | 0.22 |
+| base 1.5B fp16 | 89.3% | 0.555 | 15.3% | 747 | 14.28 | 0.85 |
+| tuned fp16 | 99.3% | 0.747 | 40.7% | 1105 | 15.93 | 0.85 |
+| tuned 4-bit (bnb) | 100.0% | 0.778 | 46.7% | 1113 | 1.06 | 0.85 |
 | tuned + router (τ = ) | | | | | | |
+
+The SLO is p95 of 1500 ms or less. Hosted latency includes the internet round trip. Tuned fp16 p95 at c=1 ranged from 724 to 1105 ms over four rounds. Costs assume a T4 at $0.35/hour, always on, and Gemini at $0.30 / $2.50 per 1M tokens; both prices still need verifying, and the Gemini price differs from the placeholder in `configs/config.yaml`. At these prices, break-even is about 1.15 million requests a month. The router has not been run yet.
+
+Significance checks, error analysis, memory and limits: [docs/notebook_02_results.md](docs/notebook_02_results.md).
 
 Also record: teacher edit rate on gold, training minutes and peak GPU memory (from `run_card.json`), break-even volume, and judge flips with your hand-audit precision.
 
